@@ -24,8 +24,48 @@ export function createApp() {
   // stay disabled unless someone serves the proxy over HTTPS publicly
   // (which is also not a supported deployment — see README).
   app.use(helmet({ contentSecurityPolicy: false, hsts: false }));
-  app.use(cors());
+
+  const isAllowedLocalOrigin = (origin?: string): boolean => {
+    if (!origin) return true;
+    try {
+      const parsed = new URL(origin);
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        origin === 'tauri://localhost' ||
+        origin === 'https://tauri.localhost'
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (isAllowedLocalOrigin(origin)) {
+          callback(null, true);
+        } else {
+          callback(new Error('CORS origin not allowed'));
+        }
+      },
+    })
+  );
   app.use(express.json({ limit: '1mb' }));
+
+  // Protect admin /api/* endpoints from cross-site browser requests (CSRF / key theft)
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/ping') return next();
+    const origin = req.headers.origin;
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (fetchSite === 'cross-site' || (origin && !isAllowedLocalOrigin(origin))) {
+      res.status(403).json({ error: 'Cross-site access to local admin API is forbidden.' });
+      return;
+    }
+    next();
+  });
 
   // API routes
   app.use('/api/keys', keysRouter);
